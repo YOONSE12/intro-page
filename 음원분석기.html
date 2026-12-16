@@ -178,6 +178,7 @@ h1 { font-family: var(--font-body); font-weight: 500; font-size: 13px; line-heig
   cursor: grab; user-select: none; -webkit-user-select: none;
 }
 .drag-fl:active { cursor: grabbing; }
+.drag-fl:focus-visible, #wave:focus-visible, #bassStrip:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 .drag-fl[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
 .drag-fl svg { width: 14px; height: 14px; }
 .fl-help { font-size: 12px; color: var(--muted); }
@@ -248,8 +249,8 @@ footer { text-align: left; font-size: 11px; color: var(--muted); max-width: 52em
     </button>
     <div class="player-main">
       <div class="song"><b id="songName"></b><span id="time">0:00 / 0:00</span></div>
-      <canvas id="wave" aria-label="노래 전체 모양. 누르면 그 부분부터 들을 수 있어요"></canvas>
-      <canvas id="bassStrip" aria-label="부분마다 나오는 베이스 음"></canvas>
+      <canvas id="wave" tabindex="0" role="slider" aria-label="재생 위치. 누르거나 ← → 키로 옮길 수 있어요" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+      <canvas id="bassStrip" tabindex="0" role="slider" aria-label="부분마다 나오는 베이스 음. ← → 키로 앞뒤 구간을 들을 수 있어요" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
       <span class="strip-label">↑ 부분마다 나오는 베이스 음이에요. 눌러서 들어보세요.</span>
     </div>
   </section>
@@ -290,7 +291,7 @@ footer { text-align: left; font-size: 11px; color: var(--muted); max-width: 52em
       <div class="midi-actions">
         <button class="pill" id="midiPlay" disabled>들어보기</button>
         <button class="pill solid" id="midiSave" disabled>미디 파일 저장</button>
-        <span class="drag-fl" id="dragFl" draggable="true" aria-disabled="true" title="이 버튼을 FL 스튜디오 창으로 끌어다 놓으세요"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>FL 스튜디오로 끌어놓기</span>
+        <button type="button" class="drag-fl" id="dragFl" draggable="true" aria-disabled="true" title="이 버튼을 FL 스튜디오 창으로 끌어다 놓으세요. 누르면 미디 파일로 저장돼요"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>FL 스튜디오로 끌어놓기</button>
         <label class="check" for="quant"><input type="checkbox" id="quant"> 박자에 딱 맞추기</label>
       </div>
       <p class="hint" id="saveNote"></p>
@@ -1237,7 +1238,18 @@ const PAUSE = '<rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5
 function setPlayIcon(playing) { $('playIcon').innerHTML = playing ? PAUSE : PLAY; $('playBtn').setAttribute('aria-label', playing ? '일시정지' : '재생'); }
 audio.addEventListener('loadedmetadata', () => { duration = audio.duration || duration; updateTime(); drawAll(); });
 audio.addEventListener('ended', () => setPlayIcon(false));
-function updateTime() { $('time').textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(duration)}`; }
+function updateTime() {
+  const now = audio.currentTime, txt = `${fmtTime(now)} / ${fmtTime(duration)}`;
+  if ($('time').textContent === txt) return; // 1초에 한 번만 바뀌니 그때만 갱신
+  $('time').textContent = txt;
+  for (const cv of [wave, strip]) {
+    cv.setAttribute('aria-valuemax', String(Math.round(duration)));
+    cv.setAttribute('aria-valuenow', String(Math.round(now)));
+  }
+  wave.setAttribute('aria-valuetext', txt);
+  const s = current && current.bass && current.bass.segments[segAt(now)];
+  strip.setAttribute('aria-valuetext', s && s.pc >= 0 ? `${fmtTime(now)} · 베이스 ${solOf(s.pc, flats)}(${nameOf(s.pc, flats)})` : txt);
+}
 async function play() {
   try { await audio.play(); setPlayIcon(true); loop(); }
   catch (e) { setMsg('재생이 안 됐어요. 재생 버튼을 한 번 더 눌러 주세요.', true); }
@@ -1251,6 +1263,27 @@ function seekTo(t) {
 wave.addEventListener('click', e => { const r = wave.getBoundingClientRect(); seekTo((e.clientX - r.left) / r.width * duration); });
 strip.addEventListener('click', e => {
   const r = strip.getBoundingClientRect(); seekTo((e.clientX - r.left) / r.width * duration);
+  if (audio.paused) play();
+});
+// 키보드: 파형은 ← → 5초, PageUp/PageDown 30초, Home/End 처음·끝 / 베이스 띠는 ← → 앞뒤 구간
+wave.addEventListener('keydown', e => {
+  const d = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30 }[e.key];
+  if (d) seekTo(audio.currentTime + d);
+  else if (e.key === 'Home') seekTo(0);
+  else if (e.key === 'End') seekTo(duration);
+  else if (e.key === 'Enter' || e.key === ' ') $('playBtn').click();
+  else return;
+  e.preventDefault();
+});
+strip.addEventListener('keydown', e => {
+  const segs = current && current.bass && current.bass.segments;
+  const dir = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+  if (!dir || !segs || !segs.length) return;
+  e.preventDefault();
+  let i = segAt(audio.currentTime) + dir;
+  while (i >= 0 && i < segs.length && segs[i].pc < 0) i += dir; // 소리 없는 구간은 건너뜀
+  if (i < 0 || i >= segs.length) return;
+  seekTo(segs[i].start + 0.01);
   if (audio.paused) play();
 });
 function loop() {
@@ -1513,7 +1546,7 @@ function renderSamples(r) {
 /* ---------- 미디로 뽑기 ---------- */
 const MODE_KO = { melody: '멜로디', chord: '코드', bass: '베이스' };
 const roll = $('roll');
-let curX = null, curName = '', midiCache = {}, midiMode = null, midiBusy = false, pv = null, dl = null;
+let curX = null, curName = '', midiCache = {}, midiMode = null, midiBusy = false, midiGen = 0, pv = null, dl = null;
 const inViewer = !!(window.claude && window.claude.use);
 if (inViewer) window.claude.use('downloads').then(d => { dl = d; saveNote(); }).catch(() => {});
 function saveNote() {
@@ -1521,7 +1554,8 @@ function saveNote() {
     : inViewer ? '이 화면에서는 저장이 안 될 수 있어요. 따로 배포한 사이트에서는 바로 저장돼요.' : '';
 }
 function resetMidi(x, name) {
-  stopPreview(); curX = x; curName = name; midiCache = {}; midiMode = null;
+  // 노래가 바뀌면 번호를 올려서, 앞 노래로 하던 계산 결과가 늦게 와도 버리게 함
+  stopPreview(); curX = x; curName = name; midiCache = {}; midiMode = null; midiGen++; midiBusy = false;
   $('midiOut').hidden = true;
   $('midiHint').textContent = '어떤 소리를 미디로 뽑을까요?';
   document.querySelectorAll('#modes button').forEach(b => { b.disabled = false; b.setAttribute('aria-pressed', 'false'); });
@@ -1582,13 +1616,18 @@ async function pickMode(mode) {
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('midiOut').hidden = false; saveNote();
   if (!midiCache[mode]) {
+    const g = midiGen;
     midiBusy = true; $('midiPlay').disabled = $('midiSave').disabled = true; $('dragFl').setAttribute('aria-disabled', 'true');
     prep(roll);
-    const onP = p => { $('midiInfo').textContent = `${MODE_KO[mode]} 음을 찾는 중… ${Math.round(p * 100)}%`; };
+    const onP = p => { if (g === midiGen) $('midiInfo').textContent = `${MODE_KO[mode]} 음을 찾는 중… ${Math.round(p * 100)}%`; };
+    let notes;
     try {
-      midiCache[mode] = mode === 'melody' ? await melodyNotes(curX, SR, onP)
-        : mode === 'chord' ? await chordNotes(curX, SR, current, onP) : bassNotes(current && current.bass);
-    } catch (e) { midiCache[mode] = []; }
+      if (mode === 'bass') notes = bassNotes(current && current.bass);
+      else if (mode === 'melody') notes = await runTask({ cmd: 'melody', x: curX, sr: SR }, onP);
+      else { const r = await runTask({ cmd: 'chord', x: curX, sr: SR, info: current }, onP); notes = Object.assign(r.notes, { chords: r.chords }); }
+    } catch (e) { notes = []; }
+    if (g !== midiGen) return; // 계산하는 사이에 다른 노래가 들어왔으면 버림
+    midiCache[mode] = notes;
     midiBusy = false;
   }
   midiInfo(); drawRoll();
@@ -1645,6 +1684,8 @@ $('dragFl').addEventListener('dragstart', e => {
   try { e.dataTransfer.items.add(new File([f.bytes], f.base + '.mid', { type: 'audio/midi' })); } catch (err) {}
   e.dataTransfer.setData('text/plain', f.base + '.mid');
 });
+// 끌 수 없는 경우(키보드·터치)에는 누르면 그냥 저장
+$('dragFl').addEventListener('click', () => { if ($('dragFl').getAttribute('aria-disabled') !== 'true') $('midiSave').click(); });
 $('dragFl').addEventListener('dragend', e => {
   $('midiInfo').textContent = e.dataTransfer.dropEffect === 'none'
     ? '놓을 곳을 못 찾았어요. FL 스튜디오 창 위에 놓아 주세요. 안 되면 「미디 파일 저장」을 써 주세요.'
