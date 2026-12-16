@@ -218,7 +218,7 @@ h1 { font-family: var(--font-body); font-weight: 500; font-size: 13px; line-heig
 .sample-list .orig { font-weight: 500; overflow-wrap: anywhere; }
 .sample-list .kind { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-left: 8px; font-weight: 500; }
 .sample-list .part { color: var(--muted); font-size: 12px; }
-.sample-list a { color: var(--ink); font-size: 11px; overflow-wrap: anywhere; }
+.sample-list a, #sOff a { color: var(--ink); font-size: 11px; overflow-wrap: anywhere; }
 footer { text-align: left; font-size: 11px; color: var(--muted); max-width: 52em; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -306,14 +306,15 @@ footer { text-align: left; font-size: 11px; color: var(--muted); max-width: 52em
     </div>
   </section>
 
-  <section class="samples" id="sampleBox" hidden aria-label="샘플링 원곡 찾기">
+  <section class="samples" id="sampleBox" aria-label="샘플링 원곡 찾기">
     <h2>샘플링 원곡 찾기</h2>
     <p class="hint">소리를 듣고 찾는 게 아니라, 곡 제목과 가수로 Claude가 웹에서 찾아봐요. 노래를 넣으면 파일 정보로 채워지고, 틀리면 고쳐서 찾으면 돼요.</p>
     <form class="sample-form" id="sampleForm">
       <input id="sTitle" placeholder="곡 제목" aria-label="곡 제목" autocomplete="off">
       <input id="sArtist" placeholder="가수 (모르면 비워 두세요)" aria-label="가수" autocomplete="off">
-      <button class="pill solid" id="sFind" type="submit">원곡 찾기</button>
+      <button class="pill solid" id="sFind" type="submit" disabled>원곡 찾기</button>
     </form>
+    <p class="hint" id="sOff" hidden>이 기능은 Claude에게 물어보는 거라 Claude 페이지 안에서만 돼요. 파일을 바로 열었거나 GitHub에서 보는 중이라면 <a href="https://claude.ai/artifact/JiRmC5fPV2gZ1PBWb8nunh" target="_blank" rel="noopener noreferrer">Claude 페이지에서 열어</a> 주세요.</p>
     <p class="hint" id="sStatus" aria-live="polite"></p>
     <ul class="sample-list" id="sList"></ul>
   </section>
@@ -1476,14 +1477,23 @@ async function fillSampleForm(file) {
   $('sArtist').value = tag.artist || (tag.title ? '' : g.artist) || '';
   if (sampleAbort) sampleAbort.abort();
   $('sList').innerHTML = '';
-  $('sStatus').textContent = sampleApi ? '제목과 가수가 맞는지 보고 원곡 찾기를 누르세요.' : '';
+  if (sampleApi) $('sStatus').textContent = '제목과 가수가 맞는지 보고 원곡 찾기를 누르세요.';
 }
-if (window.claude && window.claude.use) window.claude.use('sample').then(async s => {
-  if (!s) return;
-  sampleApi = s;
-  try { sampleWeb = !!(await s.limits()).webSearch; } catch (e) {}
-  $('sampleBox').hidden = false;
-}).catch(() => {});
+// 칸은 항상 보이고, Claude를 쓸 수 없으면 버튼을 끄고 이유를 알려 줌
+function sampleOff(why) {
+  sampleApi = null; $('sFind').disabled = true;
+  $('sOff').hidden = false; $('sStatus').textContent = why || '';
+}
+if (window.claude && window.claude.use) {
+  $('sStatus').textContent = 'Claude와 연결하는 중…';
+  window.claude.use('sample').then(async s => {
+    if (!s) { sampleOff(''); return; }
+    sampleApi = s;
+    try { sampleWeb = !!(await s.limits()).webSearch; } catch (e) {}
+    $('sFind').disabled = false; $('sOff').hidden = true;
+    $('sStatus').textContent = $('sTitle').value ? '제목과 가수가 맞는지 보고 원곡 찾기를 누르세요.' : '노래를 넣거나 곡 제목을 직접 적어 주세요.';
+  }).catch(() => sampleOff(''));
+} else sampleOff('');
 
 const KIND_KO = { sample: '샘플', interpolation: '멜로디 차용', reference: '가사·구절 인용' };
 function safeUrl(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
@@ -1516,9 +1526,9 @@ Reply with JSON only, no markdown:
   } catch (err) {
     if (ac !== sampleAbort || (err && err.name === 'AbortError')) return;
     const code = err && err.code;
-    if (code === 'not_granted') { $('sampleBox').hidden = true; return; }
+    if (code === 'not_granted') { sampleOff('Claude 사용을 허락하지 않아서 찾을 수 없어요. 페이지를 새로 고치면 다시 물어봐요.'); return; }
     $('sStatus').textContent = code === 'rate_limited' ? '요청이 많아요. 잠시 뒤에 다시 눌러 주세요.' : '찾지 못했어요. 잠시 뒤에 다시 해 주세요.';
-  } finally { if (ac === sampleAbort) btn.disabled = false; }
+  } finally { if (ac === sampleAbort) btn.disabled = !sampleApi; }
 });
 function renderSamples(r) {
   const list = Array.isArray(r.samples) ? r.samples.filter(s => s && s.title) : [];
